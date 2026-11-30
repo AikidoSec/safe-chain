@@ -335,6 +335,26 @@ rpm_already_installed() {
     rpm -q "$nevra" >/dev/null 2>&1
 }
 
+# rpm does not fetch dependencies, and minimal images (ubi9-minimal,
+# oraclelinux:9-slim) ship without systemd. Their microdnf cannot install a
+# local file, but it can install systemd from the image's own repos first.
+install_rpm_systemd() {
+    rpm -qp --requires "$PKG_FILE" 2>/dev/null | grep -Eq '^systemd( |$)' || return 0
+    rpm -q --whatprovides systemd >/dev/null 2>&1 && return 0
+
+    command -v microdnf >/dev/null 2>&1 ||
+        error "The package requires systemd, which is not installed, and no dnf, yum or microdnf was found to install it. Install systemd, then re-run this installer."
+
+    # microdnf rejects install_weak_deps=False, so the value is 0
+    set -- microdnf install -y
+    if [ -n "$CONTAINER" ] || [ -n "$HEADLESS" ]; then
+        set -- "$@" --setopt=install_weak_deps=0
+    fi
+
+    info "Installing systemd with microdnf, which the package requires..."
+    "$@" systemd || error "Could not install systemd with microdnf. Install systemd, then re-run this installer."
+}
+
 # Install the .rpm through dnf/yum so hard dependencies get resolved. Weak
 # dependencies are dnf's doing, so headless and container runs turn them off.
 install_rpm() {
@@ -343,6 +363,7 @@ install_rpm() {
     elif command -v yum >/dev/null 2>&1; then
         set -- yum
     else
+        install_rpm_systemd
         # --replacepkgs so re-running for the same version still applies the token
         run_installer rpm -Uvh --replacepkgs "$PKG_FILE"
         return
