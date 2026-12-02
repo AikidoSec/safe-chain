@@ -9,8 +9,8 @@ param(
 )
 
 # Configuration
-$InstallUrl = "https://github.com/AikidoSec/safechain-internals/releases/download/v1.10.42/EndpointProtection.msi"
-$DownloadSha256 = "8e7a14ebe34dccc87a116b1e78ebb43c633e1a8632da280c9ed9bba19907c6b9"
+$InstallUrl = "https://github.com/AikidoSec/safechain-internals/releases/download/v1.10.43/EndpointProtection.msi"
+$DownloadSha256 = "b8818587a5af19595083894fb661a6b4c67e2a2bd5a55fac202a5605c33f659d"
 
 $script:KeepLogFile = $false
 $script:DebugUsage = 'iex "& { $(iwr ''<url>'' -UseBasicParsing) } -token <TOKEN> -debug"'
