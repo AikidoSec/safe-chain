@@ -9,8 +9,8 @@ param(
 )
 
 # Configuration
-$InstallUrl = "https://aikido-endpoint-binaries.s3.eu-west-1.amazonaws.com/v1.10.42/NoonSecurity.msi"
-$DownloadSha256 = "1437aa15c8676191532670c1e9ca14290f0de7b4720ed976768cfa4fcc41757c"
+$InstallUrl = "https://aikido-endpoint-binaries.s3.eu-west-1.amazonaws.com/v1.10.45/NoonSecurity.msi"
+$DownloadSha256 = "538d72546789c0bf26edaa715d312554623d9fe7a93f2f0eca26a6c47754e718"
 
 $script:KeepLogFile = $false
 $script:DebugUsage = 'iex "& { $(iwr ''<url>'' -UseBasicParsing) } -token <TOKEN> -debug"'
