@@ -39,7 +39,8 @@ function Test-InstallDir {
     return @{ Ok = $true; Normalized = $normalized }
 }
 
-$Version = $env:SAFE_CHAIN_VERSION  # Will be fetched from latest release if not set
+$ReleaseVersion = ""
+$Version = if ($ReleaseVersion) { $ReleaseVersion } else { $env:SAFE_CHAIN_VERSION }
 $SafeChainBase = if ($InstallDir) { $InstallDir } else { Join-Path $HOME ".safe-chain" }
 
 $installDirValidation = Test-InstallDir -Dir $SafeChainBase
@@ -53,8 +54,7 @@ $InstallDir = Join-Path $SafeChainBase "bin"
 $RepoUrl = "https://github.com/AikidoSec/safe-chain"
 
 # SHA256 checksums for release binaries.
-# Empty in source; populated by the release pipeline.
-# When empty (running from main), checksum verification is skipped.
+# The release bump sets these; checksum verification is skipped when empty.
 # Non-Windows hashes are unused today (PS script is Windows-only) but baked in
 # for future cross-platform support.
 $SHA256_MACOS_X64 = ""

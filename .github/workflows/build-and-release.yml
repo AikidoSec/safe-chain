@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - "*"
+  pull_request:
+    branches: [main]
+    types: [closed]
   release:
     types: [published]
 
@@ -20,9 +23,14 @@ jobs:
     steps:
       - name: Set version number
         id: get_version
+        env:
+          VERSION: ${{ github.ref_name }}
         run: |
-          version="${{ github.ref_name }}"
-          echo "tag=$version" >> $GITHUB_OUTPUT
+          if [[ ! "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9][A-Za-z0-9.+-]*)?$ ]]; then
+            echo "Unsupported Safe Chain release tag: $VERSION" >&2
+            exit 1
+          fi
+          echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
 
   create-binaries:
     if: github.event_name == 'push'
@@ -35,16 +43,20 @@ jobs:
       enable_signing: true
     secrets: inherit
 
-  publish-binaries:
-    name: Publish to GitHub release
+  prepare-release:
+    name: Prepare release bump
     if: github.event_name == 'push'
     needs: [set-version, create-binaries]
     runs-on: open-source-releaser
+    defaults:
+      run:
+        shell: bash
     permissions:
       contents: write
+      pull-requests: read
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Download all binary artifacts
         uses: actions/download-artifact@v4
@@ -66,7 +78,7 @@ jobs:
           mv binaries/safe-chain-win-x64-signed/safe-chain.exe release-artifacts/safe-chain-win-x64.exe
           mv binaries/safe-chain-win-arm64-signed/safe-chain.exe release-artifacts/safe-chain-win-arm64.exe
 
-      - name: Move install scripts and hard-code version and checksums
+      - name: Prepare shell release assets
         env:
           VERSION: ${{ needs.set-version.outputs.version }}
         run: |
@@ -78,7 +90,6 @@ jobs:
           SHA_LINUXSTATIC_ARM64=$(sha256sum release-artifacts/safe-chain-linuxstatic-arm64 | awk '{print $1}')
           SHA_WIN_X64=$(sha256sum release-artifacts/safe-chain-win-x64.exe         | awk '{print $1}')
           SHA_WIN_ARM64=$(sha256sum release-artifacts/safe-chain-win-arm64.exe     | awk '{print $1}')
-
           sed \
             -e "s/\$(fetch_latest_version)/${VERSION}/" \
             -e "s|^SHA256_MACOS_X64=\"\"|SHA256_MACOS_X64=\"${SHA_MACOS_X64}\"|" \
@@ -90,90 +101,145 @@ jobs:
             -e "s|^SHA256_WIN_X64=\"\"|SHA256_WIN_X64=\"${SHA_WIN_X64}\"|" \
             -e "s|^SHA256_WIN_ARM64=\"\"|SHA256_WIN_ARM64=\"${SHA_WIN_ARM64}\"|" \
             install-scripts/install-safe-chain.sh > release-artifacts/install-safe-chain.sh
-
-          sed \
-            -e "s/\$Version = Get-LatestVersion/\$Version = \"${VERSION}\"/" \
-            -e "s|^\$SHA256_MACOS_X64 = \"\"|\$SHA256_MACOS_X64 = \"${SHA_MACOS_X64}\"|" \
-            -e "s|^\$SHA256_MACOS_ARM64 = \"\"|\$SHA256_MACOS_ARM64 = \"${SHA_MACOS_ARM64}\"|" \
-            -e "s|^\$SHA256_LINUX_X64 = \"\"|\$SHA256_LINUX_X64 = \"${SHA_LINUX_X64}\"|" \
-            -e "s|^\$SHA256_LINUX_ARM64 = \"\"|\$SHA256_LINUX_ARM64 = \"${SHA_LINUX_ARM64}\"|" \
-            -e "s|^\$SHA256_LINUXSTATIC_X64 = \"\"|\$SHA256_LINUXSTATIC_X64 = \"${SHA_LINUXSTATIC_X64}\"|" \
-            -e "s|^\$SHA256_LINUXSTATIC_ARM64 = \"\"|\$SHA256_LINUXSTATIC_ARM64 = \"${SHA_LINUXSTATIC_ARM64}\"|" \
-            -e "s|^\$SHA256_WIN_X64 = \"\"|\$SHA256_WIN_X64 = \"${SHA_WIN_X64}\"|" \
-            -e "s|^\$SHA256_WIN_ARM64 = \"\"|\$SHA256_WIN_ARM64 = \"${SHA_WIN_ARM64}\"|" \
-            install-scripts/install-safe-chain.ps1 > release-artifacts/install-safe-chain.ps1
-
           cp install-scripts/uninstall-safe-chain.sh release-artifacts/uninstall-safe-chain.sh
-          cp install-scripts/uninstall-safe-chain.ps1 release-artifacts/uninstall-safe-chain.ps1
           cp install-scripts/install-endpoint-mac.sh release-artifacts/install-endpoint-mac.sh
           cp install-scripts/install-noon-mac.sh release-artifacts/install-noon-mac.sh
-          cp install-scripts/install-endpoint-windows.ps1 release-artifacts/install-endpoint-windows.ps1
-          cp install-scripts/install-noon-windows.ps1 release-artifacts/install-noon-windows.ps1
           cp install-scripts/install-noon-linux.sh release-artifacts/install-noon-linux.sh
           cp install-scripts/uninstall-endpoint-mac.sh release-artifacts/uninstall-endpoint-mac.sh
-          cp install-scripts/uninstall-endpoint-windows.ps1 release-artifacts/uninstall-endpoint-windows.ps1
+
+      - name: Save assets for the merged release PR
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ github.run_attempt }}
+          path: release-artifacts/
+          if-no-files-found: error
+
+      - name: Push the release bump branch and send the compare link
+        env:
+          VERSION: ${{ needs.set-version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          branch="bump/safe-chain-$VERSION"
+          already_merged=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+              -f state=closed -f base=main -f head="${GITHUB_REPOSITORY_OWNER}:$branch" \
+              --jq 'any(.[]; .merged_at != null)')
+          if [[ "$already_merged" == true ]]; then
+            echo "The release bump for $VERSION is already merged."
+            exit 0
+          fi
+          branch_ref=$(git ls-remote --heads origin "refs/heads/$branch")
+          if [[ -z "$branch_ref" ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git fetch --no-tags origin main
+            git switch -c "$branch" FETCH_HEAD
+            bash .github/scripts/release-powershell.sh pin "$VERSION" release-artifacts
+            git add install-scripts/install-safe-chain.ps1
+            git commit -m "Pin Safe Chain PowerShell installer to $VERSION" \
+              --trailer "Release-Run: $GITHUB_RUN_ID" \
+              --trailer "Release-Artifact: release-assets-$GITHUB_RUN_ATTEMPT"
+            git push origin "$branch"
+          fi
+          pr_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+          curl -fsS -X POST "$SLACK_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            --data "$(jq -cn --arg text "Open and merge the Safe Chain $VERSION release PR: $pr_url" '{text: $text}')"
+
+  finish-release:
+    name: Assemble signed GitHub draft release
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'bump/safe-chain-')
+    runs-on: open-source-releaser
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    concurrency:
+      group: finish-release-${{ github.event.pull_request.head.ref }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    env:
+      RELEASE_BRANCH: ${{ github.event.pull_request.head.ref }}
+      MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      MERGED_AT: ${{ github.event.pull_request.merged_at }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+
+      - name: Find the original tag build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          version=${RELEASE_BRANCH#bump/safe-chain-}
+          [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9][A-Za-z0-9.+-]*)?$ ]]
+          message=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$PR_HEAD_SHA" --jq '.message')
+          trailers=$(git interpret-trailers --parse <<<"$message")
+          run=$(sed -n 's/^Release-Run: //p' <<<"$trailers")
+          artifact=$(sed -n 's/^Release-Artifact: //p' <<<"$trailers")
+          if [[ ! "$run" =~ ^[0-9]+$ || ! "$artifact" =~ ^release-assets-[0-9]+$ ]]; then
+            echo 'The release bump commit is missing its build run or artifact trailer.' >&2
+            exit 1
+          fi
+
+          tag_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$version" --jq '.sha')
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e \
+            --arg version "$version" --arg commit "$tag_commit" --arg repo "$GITHUB_REPOSITORY" '
+              .event == "push" and .head_branch == $version and
+              .head_sha == $commit and .head_repository.full_name == $repo and
+              .path == ".github/workflows/build-and-release.yml"' >/dev/null
+          printf 'version=%s\nrun=%s\nartifact=%s\n' "$version" "$run" "$artifact" >> "$GITHUB_OUTPUT"
+
+      - name: Download the original binaries and shell assets
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          name: ${{ steps.build.outputs.artifact }}
+          path: release-artifacts/
+
+      - name: Download and verify signed PowerShell assets
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          bash .github/scripts/release-powershell.sh verify-binaries "$VERSION" release-artifacts
+          merge_time=$(date -u -d "$MERGED_AT" +%s)
+          remaining=$(( merge_time + 600 - $(date -u +%s) ))
+          if (( remaining > 0 )); then sleep "$remaining"; fi
+          bash .github/scripts/release-powershell.sh download "$VERSION" release-artifacts
 
       - name: Create draft release and upload assets
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.set-version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version }}
         run: |
-          if ! gh release view "$VERSION" &>/dev/null; then
-            gh release create "$VERSION" --draft --title "$VERSION" --generate-notes
+          assets=(
+            release-artifacts/safe-chain-{macos,linux,linuxstatic}-{x64,arm64} \
+            release-artifacts/safe-chain-win-{x64,arm64}.exe \
+            release-artifacts/{install,uninstall}-safe-chain.{sh,ps1} \
+            release-artifacts/{install,uninstall}-endpoint-{mac.sh,windows.ps1} \
+            release-artifacts/install-noon-{mac.sh,linux.sh,windows.ps1}
+          )
+          for asset in "${assets[@]}"; do
+            [[ -s "$asset" ]] || { echo "Missing release asset: $asset" >&2; exit 1; }
+          done
+          if ! draft=$(gh release view "$VERSION" --json isDraft --jq '.isDraft'); then
+            gh release create "$VERSION" "${assets[@]}" --verify-tag --draft --title "$VERSION" --generate-notes
+          elif [[ "$draft" == true ]]; then
+            gh release upload "$VERSION" --clobber "${assets[@]}"
+          else
+            echo "Release $VERSION is already published." >&2
+            exit 1
           fi
-          gh release upload "$VERSION" --clobber \
-            release-artifacts/safe-chain-macos-x64 \
-            release-artifacts/safe-chain-macos-arm64 \
-            release-artifacts/safe-chain-linux-x64 \
-            release-artifacts/safe-chain-linux-arm64 \
-            release-artifacts/safe-chain-linuxstatic-x64 \
-            release-artifacts/safe-chain-linuxstatic-arm64 \
-            release-artifacts/safe-chain-win-x64.exe \
-            release-artifacts/safe-chain-win-arm64.exe \
-            release-artifacts/install-safe-chain.sh \
-            release-artifacts/install-safe-chain.ps1 \
-            release-artifacts/uninstall-safe-chain.sh \
-            release-artifacts/uninstall-safe-chain.ps1 \
-            release-artifacts/install-endpoint-mac.sh \
-            release-artifacts/install-noon-mac.sh \
-            release-artifacts/install-endpoint-windows.ps1 \
-            release-artifacts/install-noon-windows.ps1 \
-            release-artifacts/install-noon-linux.sh \
-            release-artifacts/uninstall-endpoint-mac.sh \
-            release-artifacts/uninstall-endpoint-windows.ps1
-
-      - name: Update README version
-        env:
-          VERSION: ${{ needs.set-version.outputs.version }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
-        run: |
-          BRANCH="bump/safe-chain-${VERSION}"
-          SHA256_SH_INSTALL=$(sha256sum release-artifacts/install-safe-chain.sh | awk '{print $1}')
-          SHA256_PS1_INSTALL=$(sha256sum release-artifacts/install-safe-chain.ps1 | awk '{print toupper($1)}')
-
-          if git ls-remote --exit-code --heads origin "$BRANCH" &>/dev/null; then
-            echo "Branch $BRANCH already exists, skipping."
-            exit 0
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          git checkout -b "$BRANCH" origin/main
-
-          sed -i "s|releases/download/[^/]*/|releases/download/${VERSION}/|g" README.md
-          sed -i -E "s|[0-9a-f]{64}(  /tmp/install-safe-chain\.sh)|${SHA256_SH_INSTALL}\1|g" README.md
-          sed -i -E 's|\$expectedHash = "[0-9A-F]{64}"|\$expectedHash = "'"${SHA256_PS1_INSTALL}"'"|g' README.md
-
-          git add README.md
-          git commit -m "Bump safe-chain to ${VERSION} in README"
-          git push origin "$BRANCH"
-
-          PR_URL="https://github.com/${{ github.repository }}/compare/main...${BRANCH}?expand=1"
-          curl -s -X POST "$SLACK_WEBHOOK_URL" \
-            -H "Content-Type: application/json" \
-            -d "{\"text\": \"safe-chain ${VERSION} released - ${PR_URL}\"}"
 
   publish-npm:
     name: Publish to npm

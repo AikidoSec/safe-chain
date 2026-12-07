@@ -9,17 +9,21 @@ git tag 1.0.0
 git push origin 1.0.0
 ```
 
-This triggers the build pipeline, which compiles binaries for all platforms and creates a draft GitHub release.
+This triggers **Create Release**, which builds the binaries and saves the assets for the release.
 
 ### 2. Wait for artifacts to build
 
 Monitor the [Actions tab](https://github.com/AikidoSec/safe-chain/actions) until the `Create Release` workflow completes.
 
-### 3. Merge the version bump PR
+### 3. Open and merge the version bump PR
 
-Once the workflow finishes, it opens a `bump/safe-chain-<version>` PR that updates the pinned version number in all `README.md` install/uninstall URLs. Merge this PR before publishing the release — the npm publish job reads `README.md` from `main`, so merging first ensures both the GitHub and npm READMEs reference the correct version.
+Open the PR into `main` from the compare link in Slack. The `bump/safe-chain-<version>` branch pins the release version and binary checksums in `install-scripts/install-safe-chain.ps1`. Keep the generated commit's build trailers when updating the PR; they identify the exact build to ship.
 
-### 4. Publish the GitHub release
+### 4. Wait for the signed draft
+
+After the PR merges, `binary-signing-pipe` signs the five PowerShell scripts. **Assemble signed GitHub draft release** checks for them starting ten minutes after the merge and creates the draft after verification. If signing is delayed past the job's retry window, rerun the failed job after signing finishes.
+
+### 5. Publish the GitHub release
 
 1. Go to the [Releases page](https://github.com/AikidoSec/safe-chain/releases)
 2. Open the draft release created for your tag
