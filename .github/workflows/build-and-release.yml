@@ -57,6 +57,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: true
 
       - name: Download all binary artifacts
         uses: actions/download-artifact@v4
@@ -146,8 +148,8 @@ jobs:
             -H "Content-Type: application/json" \
             --data "$(jq -cn --arg text "Open and merge the Safe Chain $VERSION release PR: $pr_url" '{text: $text}')"
 
-  finish-release:
-    name: Assemble signed GitHub draft release
+  download-release-scripts:
+    name: Download signed PowerShell release assets
     if: >-
       github.event_name == 'pull_request' && github.event.pull_request.merged &&
       github.event.pull_request.head.repo.full_name == github.repository &&
@@ -157,12 +159,14 @@ jobs:
     defaults:
       run:
         shell: bash
-    concurrency:
-      group: finish-release-${{ github.event.pull_request.head.ref }}
-      cancel-in-progress: false
     permissions:
       actions: read
-      contents: write
+      contents: read
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      run: ${{ steps.build.outputs.run }}
+      build-artifact: ${{ steps.build.outputs.artifact }}
+      signed-artifact-id: ${{ steps.signed.outputs.artifact-id }}
     env:
       RELEASE_BRANCH: ${{ github.event.pull_request.head.ref }}
       MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
@@ -199,28 +203,100 @@ jobs:
               .path == ".github/workflows/build-and-release.yml"' >/dev/null
           printf 'version=%s\nrun=%s\nartifact=%s\n' "$version" "$run" "$artifact" >> "$GITHUB_OUTPUT"
 
+      - name: Download signed PowerShell assets from S3
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          merge_time=$(date -u -d "$MERGED_AT" +%s)
+          remaining=$(( merge_time + 600 - $(date -u +%s) ))
+          if (( remaining > 0 )); then sleep "$remaining"; fi
+          mkdir signed-scripts
+          bash .github/scripts/release-powershell.sh download "$VERSION" signed-scripts
+
+      - name: Store the exact downloaded scripts
+        id: signed
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-powershell-${{ github.run_attempt }}
+          path: signed-scripts/*.ps1
+          if-no-files-found: error
+
+  verify-release-scripts:
+    name: Verify PowerShell Authenticode signatures
+    needs: download-release-scripts
+    runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      signed-artifact-id: ${{ steps.verify.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          artifact-ids: ${{ needs.download-release-scripts.outputs.signed-artifact-id }}
+          path: signed-scripts/
+          merge-multiple: true
+
+      - name: Check publisher, timestamp and merged source
+        id: verify
+        shell: pwsh
+        env:
+          SIGNED_ARTIFACT_ID: ${{ needs.download-release-scripts.outputs.signed-artifact-id }}
+        run: |
+          if ($env:SIGNED_ARTIFACT_ID -notmatch '^[0-9]+$') { throw 'Missing signed scripts artifact ID.' }
+          ./.github/scripts/verify-release-powershell.ps1 -SignedDirectory signed-scripts
+          "artifact-id=$env:SIGNED_ARTIFACT_ID" >> $env:GITHUB_OUTPUT
+
+  finish-release:
+    name: Assemble signed GitHub draft release
+    needs: [download-release-scripts, verify-release-scripts]
+    runs-on: open-source-releaser
+    defaults:
+      run:
+        shell: bash
+    concurrency:
+      group: finish-release-${{ github.event.pull_request.head.ref }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+
       - name: Download the original binaries and shell assets
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ steps.build.outputs.run }}
-          name: ${{ steps.build.outputs.artifact }}
+          run-id: ${{ needs.download-release-scripts.outputs.run }}
+          name: ${{ needs.download-release-scripts.outputs.build-artifact }}
           path: release-artifacts/
 
-      - name: Download and verify signed PowerShell assets
+      - name: Download the verified PowerShell artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          artifact-ids: ${{ needs.verify-release-scripts.outputs.signed-artifact-id }}
+          path: release-artifacts/
+          merge-multiple: true
+
+      - name: Verify the original binaries against the merged installer
         env:
-          VERSION: ${{ steps.build.outputs.version }}
-        run: |
-          bash .github/scripts/release-powershell.sh verify-binaries "$VERSION" release-artifacts
-          merge_time=$(date -u -d "$MERGED_AT" +%s)
-          remaining=$(( merge_time + 600 - $(date -u +%s) ))
-          if (( remaining > 0 )); then sleep "$remaining"; fi
-          bash .github/scripts/release-powershell.sh download "$VERSION" release-artifacts
+          VERSION: ${{ needs.download-release-scripts.outputs.version }}
+        run: bash .github/scripts/release-powershell.sh verify-binaries "$VERSION" release-artifacts
 
       - name: Create draft release and upload assets
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.build.outputs.version }}
+          VERSION: ${{ needs.download-release-scripts.outputs.version }}
         run: |
           assets=(
             release-artifacts/safe-chain-{macos,linux,linuxstatic}-{x64,arm64} \

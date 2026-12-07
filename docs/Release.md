@@ -21,7 +21,7 @@ Open the PR into `main` from the compare link in Slack. The `bump/safe-chain-<ve
 
 ### 4. Wait for the signed draft
 
-After the PR merges, `binary-signing-pipe` signs the five PowerShell scripts. **Assemble signed GitHub draft release** checks for them starting ten minutes after the merge and creates the draft after verification. If signing is delayed past the job's retry window, rerun the failed job after signing finishes.
+After the PR merges, `binary-signing-pipe` signs the five PowerShell scripts. **Download signed PowerShell release assets** checks for them starting ten minutes after the merge. A Windows job verifies that each script has a valid, timestamped Aikido signature and matches the merged source before the draft is assembled. If signing is delayed past the download job's retry window, rerun the failed jobs after signing finishes.
 
 ### 5. Publish the GitHub release
 
