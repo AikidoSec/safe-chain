@@ -3,14 +3,14 @@
 # shellcheck disable=SC2016
 set -euo pipefail
 
-mode=${1:?Expected pin, verify-binaries or download}
+mode=${1:?Expected pin, verify-bump or download}
 version=${2:?Expected a release tag}
 assets=${3:?Expected the release assets directory}
 installer=install-scripts/install-safe-chain.ps1
 [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9][A-Za-z0-9.+-]*)?$ ]] || exit 1
 
 case "$mode" in
-  pin|verify-binaries)
+  pin|verify-bump)
     expected=("\$ReleaseVersion = \"$version\"")
     for platform in macos-x64 macos-arm64 linux-x64 linux-arm64 linuxstatic-x64 linuxstatic-arm64 win-x64 win-arm64; do
       file="safe-chain-$platform"
@@ -19,14 +19,17 @@ case "$mode" in
       variable=$(printf '%s' "$platform" | tr '[:lower:]-' '[:upper:]_')
       expected+=("\$SHA256_$variable = \"$digest\"")
     done
+    edits=()
+    for line in "${expected[@]}"; do
+      field=${line%% = *}
+      edits+=(-e "s|^\\$field = \"[^\"]*\"$|$line|")
+    done
     if [[ "$mode" == pin ]]; then
-      edits=()
-      for line in "${expected[@]}"; do
-        field=${line%% = *}
-        edits+=(-e "s|^\\$field = \"[^\"]*\"$|$line|")
-      done
       sed "${edits[@]}" "$installer" > "$installer.tmp"
       mv "$installer.tmp" "$installer"
+    elif ! git show "HEAD^1:$installer" | sed "${edits[@]}" | cmp -s "$installer" -; then
+      echo 'The merged installer must match its parent with only the release version and binary checksums updated.' >&2
+      exit 1
     fi
     for line in "${expected[@]}"; do
       grep -Fxq "$line" "$installer" || {

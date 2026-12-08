@@ -17,7 +17,7 @@ Monitor the [Actions tab](https://github.com/AikidoSec/safe-chain/actions) until
 
 ### 3. Open and merge the version bump PR
 
-Open the PR into `main` from the compare link in Slack. The `bump/safe-chain-<version>` branch pins the release version and binary checksums in `install-scripts/install-safe-chain.ps1`. Keep the generated commit's build trailers when updating the PR; they identify the exact build to ship.
+Open the PR into `main` from the compare link in Slack. The `bump/safe-chain-<version>` branch pins the release version and binary checksums in `install-scripts/install-safe-chain.ps1`. Keep it to one commit with only those changes. If you amend it, retain the build trailers that identify the exact build to ship.
 
 ### 4. Wait for the signed draft
 

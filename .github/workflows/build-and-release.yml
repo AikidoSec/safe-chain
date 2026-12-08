@@ -174,7 +174,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 2
           persist-credentials: false
+
+      - name: Check the merged release bump changes only the PowerShell installer
+        env:
+          PR_COMMITS: ${{ github.event.pull_request.commits }}
+        run: |
+          if [[ "$PR_COMMITS" != 1 ]]; then
+            echo 'The release bump must contain one commit. Amend the generated commit and retain its build trailers.' >&2
+            exit 1
+          fi
+          changed=$(git diff --no-renames --name-only "$MERGE_SHA^1" "$MERGE_SHA" --)
+          metadata=$(git diff --no-renames --summary "$MERGE_SHA^1" "$MERGE_SHA" --)
+          if [[ "$changed" != install-scripts/install-safe-chain.ps1 || -n "$metadata" ]]; then
+            echo 'The release bump may only edit the contents of install-scripts/install-safe-chain.ps1.' >&2
+            exit 1
+          fi
 
       - name: Find the original tag build
         id: build
@@ -268,6 +284,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Download the original binaries and shell assets
@@ -286,10 +303,10 @@ jobs:
           path: release-artifacts/
           merge-multiple: true
 
-      - name: Verify the original binaries against the merged installer
+      - name: Verify the merged installer against its parent and original binaries
         env:
           VERSION: ${{ needs.download-release-scripts.outputs.version }}
-        run: bash .github/scripts/release-powershell.sh verify-binaries "$VERSION" release-artifacts
+        run: bash .github/scripts/release-powershell.sh verify-bump "$VERSION" release-artifacts
 
       - name: Copy Endpoint and Noon shell assets from the merged commit
         run: |

@@ -8,17 +8,33 @@ trap 'rm -r -- "$work"' EXIT
 cd "$work"
 mkdir -p assets install-scripts s3/safe-chain/1.2.4
 cp "$repo/install-scripts/"*.ps1 install-scripts/
+installer=install-scripts/install-safe-chain.ps1
+git init -q
+git config user.name 'Release test'
+git config user.email 'release-test@example.invalid'
+git config commit.gpgsign false
 
 for platform in macos-{x64,arm64} linux-{x64,arm64} linuxstatic-{x64,arm64} win-{x64,arm64}.exe; do
   echo "$platform" > "assets/safe-chain-$platform"
 done
 bash "$script" pin 1.2.3 assets
+git add "$installer"
+git commit -qm 'Previous release installer'
 bash "$script" pin 1.2.4 assets
-bash "$script" verify-binaries 1.2.4 assets
+git add "$installer"
+git commit -qm 'Pin the release installer'
+bash "$script" verify-bump 1.2.4 assets
 cp assets/safe-chain-win-arm64.exe original
 echo 'wrong build' > assets/safe-chain-win-arm64.exe
-if bash "$script" verify-binaries 1.2.4 assets; then exit 1; fi
+if bash "$script" verify-bump 1.2.4 assets; then exit 1; fi
 mv original assets/safe-chain-win-arm64.exe
+
+echo '# Unrelated installer edit' >> "$installer"
+git add "$installer"
+git commit -q --amend --no-edit
+if bash "$script" verify-bump 1.2.4 assets; then exit 1; fi
+git show "HEAD^1:$installer" > "$installer"
+bash "$script" pin 1.2.4 assets
 
 export GITHUB_REPOSITORY=AikidoSec/safe-chain PR_NUMBER=42
 export MERGE_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
