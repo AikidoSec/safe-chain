@@ -74,6 +74,20 @@ if bash "$script" download 1.2.4 assets; then exit 1; fi
 mv original "$file"
 
 bash "$script" download 1.2.4 assets
+manifest=s3/safe-chain/1.2.4/manifest.json
+while IFS=$'\t' read -r key sha name; do
+  signed_key="${key%/*}/signed/$sha/$name"
+  mkdir -p "s3/${signed_key%/*}"
+  mv "s3/$key" "s3/$signed_key"
+done < <(jq -r '.scripts[] | [.key, .sha256, .name] | @tsv' "$manifest")
+jq '.scripts |= map(.key |= sub("/[^/]+$"; "") as $script |
+  $script | .key += "/signed/\(.sha256)/\(.name)")' "$manifest" > updated-manifest.json
+mv updated-manifest.json "$manifest"
+cp "$manifest" original-manifest.json
+jq '.scripts[0].key |= sub("/signed/[^/]+/"; "/signed/invalid/")' original-manifest.json > "$manifest"
+if bash "$script" download 1.2.4 assets; then exit 1; fi
+mv original-manifest.json "$manifest"
+bash "$script" download 1.2.4 assets
 for source in install-scripts/*.ps1; do
   name=${source##*/}
   key=$(jq -r --arg name "$name" '.scripts[] | select(.name == $name) | .key' s3/safe-chain/1.2.4/manifest.json)

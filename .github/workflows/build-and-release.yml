@@ -11,6 +11,12 @@ on:
       - install-scripts/install-safe-chain.ps1
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Merged Safe Chain release bump PR to retry
+        required: true
+        type: string
 
 permissions: {}
 
@@ -149,9 +155,10 @@ jobs:
   download-release-scripts:
     name: Download signed PowerShell release assets
     if: >-
-      github.event_name == 'pull_request' && github.event.pull_request.merged &&
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.event.pull_request.head.ref, 'bump/safe-chain-')
+      startsWith(github.event.pull_request.head.ref, 'bump/safe-chain-'))
     runs-on: open-source-releaser
     timeout-minutes: 45
     defaults:
@@ -160,26 +167,40 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     outputs:
       version: ${{ steps.build.outputs.version }}
       run: ${{ steps.build.outputs.run }}
       build-artifact: ${{ steps.build.outputs.artifact }}
       signed-artifact-id: ${{ steps.signed.outputs.artifact-id }}
-    env:
-      RELEASE_BRANCH: ${{ github.event.pull_request.head.ref }}
-      MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
-      MERGED_AT: ${{ github.event.pull_request.merged_at }}
+      merge-sha: ${{ steps.pr.outputs.merge-sha }}
     steps:
+      - name: Resolve the merged release bump
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pull_request || github.event.pull_request.number }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .merged and .base.ref == "main" and .base.repo.full_name == $repo and .head.repo.full_name == $repo and
+            (.head.ref | test("^bump/safe-chain-v?[0-9]+\\.[0-9]+\\.[0-9]+([+-][A-Za-z0-9][A-Za-z0-9.+-]*)?$")) and
+            (.merge_commit_sha | test("^[a-f0-9]{40}$")) and (.head.sha | test("^[a-f0-9]{40}$"))
+          ' <<<"$pr" >/dev/null || { echo 'Expected a merged Safe Chain release bump PR.' >&2; exit 1; }
+          jq -r '"merge-sha=\(.merge_commit_sha)\nhead-sha=\(.head.sha)\nbranch=\(.head.ref)\nmerged-at=\(.merged_at)\ncommits=\(.commits)"' \
+            <<<"$pr" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ steps.pr.outputs.merge-sha }}
           fetch-depth: 2
           persist-credentials: false
 
       - name: Check the merged release bump changes only the PowerShell installer
         env:
-          PR_COMMITS: ${{ github.event.pull_request.commits }}
+          PR_COMMITS: ${{ steps.pr.outputs.commits }}
+          MERGE_SHA: ${{ steps.pr.outputs.merge-sha }}
         run: |
           if [[ "$PR_COMMITS" != 1 ]]; then
             echo 'The release bump must contain one commit. Amend the generated commit and retain its build trailers.' >&2
@@ -196,7 +217,8 @@ jobs:
         id: build
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
+          RELEASE_BRANCH: ${{ steps.pr.outputs.branch }}
         run: |
           version=${RELEASE_BRANCH#bump/safe-chain-}
           [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9][A-Za-z0-9.+-]*)?$ ]]
@@ -217,15 +239,26 @@ jobs:
               .path == ".github/workflows/build-and-release.yml"' >/dev/null
           printf 'version=%s\nrun=%s\nartifact=%s\n' "$version" "$run" "$artifact" >> "$GITHUB_OUTPUT"
 
+      - name: Checkout the current release downloader
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-workflow
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - name: Download signed PowerShell assets from S3
         env:
           VERSION: ${{ steps.build.outputs.version }}
+          MERGE_SHA: ${{ steps.pr.outputs.merge-sha }}
+          PR_NUMBER: ${{ inputs.pull_request || github.event.pull_request.number }}
+          MERGED_AT: ${{ steps.pr.outputs.merged-at }}
         run: |
           merge_time=$(date -u -d "$MERGED_AT" +%s)
           remaining=$(( merge_time + 600 - $(date -u +%s) ))
           if (( remaining > 0 )); then sleep "$remaining"; fi
           mkdir signed-scripts
-          bash .github/scripts/release-powershell.sh download "$VERSION" signed-scripts
+          bash release-workflow/.github/scripts/release-powershell.sh download "$VERSION" signed-scripts
 
       - name: Store the exact downloaded scripts
         id: signed
@@ -247,7 +280,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ needs.download-release-scripts.outputs.merge-sha }}
           persist-credentials: false
 
       - uses: actions/download-artifact@v4
@@ -275,7 +308,7 @@ jobs:
       run:
         shell: bash
     concurrency:
-      group: finish-release-${{ github.event.pull_request.head.ref }}
+      group: finish-release-${{ needs.download-release-scripts.outputs.version }}
       cancel-in-progress: false
     permissions:
       actions: read
@@ -283,7 +316,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ needs.download-release-scripts.outputs.merge-sha }}
           fetch-depth: 2
           persist-credentials: false
 
