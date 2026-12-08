@@ -410,7 +410,7 @@ jobs:
           pr_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
           curl -fsS -X POST "$SLACK_WEBHOOK_URL" \
             -H "Content-Type: application/json" \
-            --data "$(jq -cn --arg text "Safe Chain $VERSION draft is ready. Publish the release before merging the README bump: $pr_url" '{text: $text}')"
+            --data "$(jq -cn --arg text "Safe Chain $VERSION draft is ready. Open and merge the README bump before publishing the release: $pr_url" '{text: $text}')"
 
   publish-npm:
     name: Publish to npm
