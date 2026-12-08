@@ -359,13 +359,25 @@ jobs:
           for asset in "${assets[@]}"; do
             [[ -s "$asset" ]] || { echo "Missing release asset: $asset" >&2; exit 1; }
           done
-          if ! draft=$(gh release view "$VERSION" --json isDraft --jq '.isDraft'); then
+          if ! release=$(gh release view "$VERSION" --json isDraft,assets); then
             gh release create "$VERSION" "${assets[@]}" --verify-tag --draft --title "$VERSION" --generate-notes
-          elif [[ "$draft" == true ]]; then
-            gh release upload "$VERSION" --clobber "${assets[@]}"
-          else
+          elif [[ $(jq -r '.isDraft' <<<"$release") != true ]]; then
             echo "Release $VERSION is already published." >&2
             exit 1
+          else
+            updates=()
+            for asset in "${assets[@]}"; do
+              digest=$(sha256sum "$asset" | cut -d' ' -f1)
+              uploaded_digest=$(jq -r --arg name "${asset##*/}" '.assets[] | select(.name == $name) | .digest // empty' <<<"$release")
+              if [[ "$uploaded_digest" != "sha256:$digest" ]]; then
+                updates+=("$asset")
+              fi
+            done
+            if (( ${#updates[@]} )); then
+              gh release upload "$VERSION" --clobber "${updates[@]}"
+            else
+              echo "Draft $VERSION already has all expected assets with matching checksums."
+            fi
           fi
 
       - name: Checkout main for the README bump
