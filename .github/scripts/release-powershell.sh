@@ -66,7 +66,11 @@ case "$mode" in
     while IFS=$'\t' read -r name key sha unsigned_sha; do
       prefix=$endpoint_prefix
       [[ "$name" != *-safe-chain.ps1 ]] || prefix="safe-chain/$version"
-      if [[ "$key" != "$prefix/$name" || $(sha256sum "install-scripts/$name" | cut -d' ' -f1) != "$unsigned_sha" ]]; then
+      if [[ "$key" != "$prefix/$name" && "$key" != "$prefix/signed/$sha/$name" ]]; then
+        echo "Signing manifest has an unexpected S3 path: $name" >&2
+        exit 1
+      fi
+      if [[ $(sha256sum "install-scripts/$name" | cut -d' ' -f1) != "$unsigned_sha" ]]; then
         echo "Signing manifest does not match the merged source or expected S3 path: $name" >&2
         exit 1
       fi
