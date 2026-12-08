@@ -368,6 +368,50 @@ jobs:
             exit 1
           fi
 
+      - name: Checkout main for the README bump
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: readme-bump
+          sparse-checkout: /README.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: true
+
+      - name: Push the README bump branch and send the compare link
+        working-directory: readme-bump
+        env:
+          VERSION: ${{ needs.download-release-scripts.outputs.version }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          branch="bump/readme-safe-chain-$VERSION"
+          branch_ref=$(git ls-remote --heads origin "refs/heads/$branch")
+          if [[ -n "$branch_ref" ]]; then
+            git fetch --no-tags --depth=1 origin "refs/heads/$branch"
+            git switch --detach FETCH_HEAD
+          fi
+
+          sha_sh=$(sha256sum ../release-artifacts/install-safe-chain.sh | cut -d' ' -f1)
+          sha_ps1=$(sha256sum ../release-artifacts/install-safe-chain.ps1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')
+          sed -i -E \
+            -e "s|(https://github\.com/AikidoSec/safe-chain/releases/download/)[^/]+/|\1$VERSION/|g" \
+            -e "s|(\`releases/download/)[^/]+/|\1$VERSION/|g" \
+            -e "s|[0-9a-f]{64}(  /tmp/install-safe-chain\.sh)|$sha_sh\1|g" \
+            -e "s|(\\\$expectedHash = \")[0-9A-F]{64}|\1$sha_ps1|g" README.md
+
+          if ! git diff --quiet -- README.md; then
+            git -c user.name='github-actions[bot]' -c user.email='github-actions[bot]@users.noreply.github.com' \
+              commit -m "Bump safe-chain to $VERSION in README" -- README.md
+            git push origin "HEAD:refs/heads/$branch"
+          elif [[ -z "$branch_ref" ]]; then
+            echo "README already points to $VERSION."
+            exit 0
+          fi
+
+          pr_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+          curl -fsS -X POST "$SLACK_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            --data "$(jq -cn --arg text "Safe Chain $VERSION draft is ready. Publish the release before merging the README bump: $pr_url" '{text: $text}')"
+
   publish-npm:
     name: Publish to npm
     if: github.event_name == 'release'

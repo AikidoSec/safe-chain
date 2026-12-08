@@ -31,3 +31,7 @@ After the PR merges, `binary-signing-pipe` signs the five PowerShell scripts. **
 4. Click **Publish release**
 
 Publishing the release automatically triggers an npm publish. Pre-release versions (e.g. `1.0.0-beta`) are published to npm under a tag matching the pre-release identifier (e.g. `beta`). Stable versions are published to the `latest` tag.
+
+### 6. Open and merge the README bump PR
+
+After draft assembly, the workflow pushes `bump/readme-safe-chain-<version>` and posts its compare link in Slack. The branch updates the versioned README links and checksums using the draft's uploaded installers. Open the PR from that link and merge it after the release is public.
