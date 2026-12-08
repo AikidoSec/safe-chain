@@ -273,7 +273,6 @@ jobs:
     needs: download-release-scripts
     runs-on: windows-latest
     permissions:
-      actions: read
       contents: read
     outputs:
       signed-artifact-id: ${{ steps.verify.outputs.artifact-id }}
@@ -285,7 +284,6 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          github-token: ${{ github.token }}
           artifact-ids: ${{ needs.download-release-scripts.outputs.signed-artifact-id }}
           path: signed-scripts/
           merge-multiple: true
