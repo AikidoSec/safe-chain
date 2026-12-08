@@ -40,7 +40,6 @@ function Test-InstallDir {
 }
 
 $ReleaseVersion = ""
-$Version = if ($ReleaseVersion) { $ReleaseVersion } else { $env:SAFE_CHAIN_VERSION }
 $SafeChainBase = if ($InstallDir) { $InstallDir } else { Join-Path $HOME ".safe-chain" }
 
 $installDirValidation = Test-InstallDir -Dir $SafeChainBase
@@ -290,6 +289,14 @@ function Remove-VoltaInstallation {
 # Main installation
 function Install-SafeChain {
     Write-VersionDeprecationWarning
+
+    $Version = $env:SAFE_CHAIN_VERSION
+    if ($ReleaseVersion) {
+        if (-not [string]::IsNullOrWhiteSpace($Version) -and $Version -cne $ReleaseVersion) {
+            Write-Error-Custom "This installer is pinned to $ReleaseVersion. Download install-safe-chain.ps1 for $Version from $RepoUrl/releases/tag/$Version."
+        }
+        $Version = $ReleaseVersion
+    }
 
     # Fetch latest version if VERSION is not set
     if ([string]::IsNullOrWhiteSpace($Version)) {

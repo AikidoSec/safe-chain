@@ -7,6 +7,8 @@ on:
   pull_request:
     branches: [main]
     types: [closed]
+    paths:
+      - install-scripts/install-safe-chain.ps1
   release:
     types: [published]
 
@@ -80,7 +82,7 @@ jobs:
           mv binaries/safe-chain-win-x64-signed/safe-chain.exe release-artifacts/safe-chain-win-x64.exe
           mv binaries/safe-chain-win-arm64-signed/safe-chain.exe release-artifacts/safe-chain-win-arm64.exe
 
-      - name: Prepare shell release assets
+      - name: Prepare Safe Chain shell assets
         env:
           VERSION: ${{ needs.set-version.outputs.version }}
         run: |
@@ -104,10 +106,6 @@ jobs:
             -e "s|^SHA256_WIN_ARM64=\"\"|SHA256_WIN_ARM64=\"${SHA_WIN_ARM64}\"|" \
             install-scripts/install-safe-chain.sh > release-artifacts/install-safe-chain.sh
           cp install-scripts/uninstall-safe-chain.sh release-artifacts/uninstall-safe-chain.sh
-          cp install-scripts/install-endpoint-mac.sh release-artifacts/install-endpoint-mac.sh
-          cp install-scripts/install-noon-mac.sh release-artifacts/install-noon-mac.sh
-          cp install-scripts/install-noon-linux.sh release-artifacts/install-noon-linux.sh
-          cp install-scripts/uninstall-endpoint-mac.sh release-artifacts/uninstall-endpoint-mac.sh
 
       - name: Save assets for the merged release PR
         uses: actions/upload-artifact@v4
@@ -292,6 +290,11 @@ jobs:
         env:
           VERSION: ${{ needs.download-release-scripts.outputs.version }}
         run: bash .github/scripts/release-powershell.sh verify-binaries "$VERSION" release-artifacts
+
+      - name: Copy Endpoint and Noon shell assets from the merged commit
+        run: |
+          cp install-scripts/{install,uninstall}-endpoint-mac.sh \
+            install-scripts/install-noon-{mac,linux}.sh release-artifacts/
 
       - name: Create draft release and upload assets
         env:
