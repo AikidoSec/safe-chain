@@ -23,7 +23,11 @@ Open the PR into `main` from the compare link in Slack. The `bump/safe-chain-<ve
 
 After the PR merges, `binary-signing-pipe` signs the five PowerShell scripts. **Download signed PowerShell release assets** checks for them starting ten minutes after the merge. A Windows job verifies that each script has a valid, timestamped Aikido signature and matches the merged source before the draft is assembled. To retry with the current workflow after signing finishes, run **Create Release** from `main` and enter the merged bump PR number.
 
-### 5. Publish the GitHub release
+### 5. Open and merge the README bump PR
+
+After draft assembly, the workflow pushes `bump/readme-safe-chain-<version>` and posts its compare link in Slack. The branch updates the versioned README links and checksums using the draft's uploaded installers. Open and merge the PR before publishing the release so the npm package picks up the new README.
+
+### 6. Publish the GitHub release
 
 1. Go to the [Releases page](https://github.com/AikidoSec/safe-chain/releases)
 2. Open the draft release created for your tag

@@ -359,14 +359,79 @@ jobs:
           for asset in "${assets[@]}"; do
             [[ -s "$asset" ]] || { echo "Missing release asset: $asset" >&2; exit 1; }
           done
-          if ! draft=$(gh release view "$VERSION" --json isDraft --jq '.isDraft'); then
+          if ! release=$(gh release view "$VERSION" --json isDraft,assets); then
             gh release create "$VERSION" "${assets[@]}" --verify-tag --draft --title "$VERSION" --generate-notes
-          elif [[ "$draft" == true ]]; then
-            gh release upload "$VERSION" --clobber "${assets[@]}"
-          else
+          elif [[ $(jq -r '.isDraft' <<<"$release") != true ]]; then
             echo "Release $VERSION is already published." >&2
             exit 1
+          else
+            updates=()
+            for asset in "${assets[@]}"; do
+              digest=$(sha256sum "$asset" | cut -d' ' -f1)
+              uploaded_digest=$(jq -r --arg name "${asset##*/}" '.assets[] | select(.name == $name) | .digest // empty' <<<"$release")
+              if [[ "$uploaded_digest" != "sha256:$digest" ]]; then
+                updates+=("$asset")
+              fi
+            done
+            if (( ${#updates[@]} )); then
+              gh release upload "$VERSION" --clobber "${updates[@]}"
+            else
+              echo "Draft $VERSION already has all expected assets with matching checksums."
+            fi
           fi
+
+      - name: Checkout main for the README bump
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          path: readme-bump
+          sparse-checkout: /README.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: true
+
+      - name: Push the README bump branch and send the compare link
+        working-directory: readme-bump
+        env:
+          VERSION: ${{ needs.download-release-scripts.outputs.version }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          branch="bump/readme-safe-chain-$VERSION"
+          sha_sh=$(sha256sum ../release-artifacts/install-safe-chain.sh | cut -d' ' -f1)
+          sha_ps1=$(sha256sum ../release-artifacts/install-safe-chain.ps1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')
+          sed -i -E \
+            -e "s|(https://github\.com/AikidoSec/safe-chain/releases/download/)[^/]+/|\1$VERSION/|g" \
+            -e "s|(\`releases/download/)[^/]+/|\1$VERSION/|g" \
+            -e "s|[0-9a-f]{64}(  /tmp/install-safe-chain\.sh)|$sha_sh\1|g" \
+            -e "s|(\\\$expectedHash = \")[0-9A-F]{64}|\1$sha_ps1|g" README.md
+
+          if git diff --quiet -- README.md; then
+            echo "README already points to $VERSION."
+            exit 0
+          fi
+
+          branch_ref=$(git ls-remote --heads origin "refs/heads/$branch")
+          if [[ -z "$branch_ref" ]]; then
+            git -c user.name='github-actions[bot]' -c user.email='github-actions[bot]@users.noreply.github.com' \
+              commit -m "Bump safe-chain to $VERSION in README" -- README.md
+            git push origin "HEAD:refs/heads/$branch"
+          else
+            git fetch --no-tags origin "refs/heads/$branch"
+            base=$(git merge-base HEAD FETCH_HEAD)
+            parent=$(git show -s --format=%P FETCH_HEAD)
+            changed=$(git diff --no-renames --name-only "$base" FETCH_HEAD --)
+            metadata=$(git diff --no-renames --summary "$base" FETCH_HEAD --)
+            if [[ "$parent" != "$base" || "$changed" != README.md || -n "$metadata" ]] ||
+              ! git show FETCH_HEAD:README.md | cmp -s README.md -; then
+              echo "Existing $branch does not match the generated README bump. Review it before retrying." >&2
+              exit 1
+            fi
+          fi
+
+          pr_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+          curl -fsS -X POST "$SLACK_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            --data "$(jq -cn --arg text "Safe Chain $VERSION draft is ready. Open and merge the README bump before publishing the release: $pr_url" '{text: $text}')"
 
   publish-npm:
     name: Publish to npm
