@@ -7,8 +7,8 @@
 set -e  # Exit on error
 
 # Configuration
-INSTALL_URL="https://github.com/AikidoSec/safechain-internals/releases/download/v1.10.48/EndpointProtection.pkg"
-DOWNLOAD_SHA256="850e079adf89dbfb5ce05fb91f55f0821b95235f83c38de7c6b787b31bd1cedf"
+INSTALL_URL="https://github.com/AikidoSec/safechain-internals/releases/download/v1.10.49/EndpointProtection.pkg"
+DOWNLOAD_SHA256="9e040c99922ff3bed03ff9c9c1e36c8b449ebf14b37ef885266cf87df01a2466"
 TOKEN_FILE="/tmp/aikido_endpoint_token.txt"
 
 # Colors for output
