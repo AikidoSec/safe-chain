@@ -7,8 +7,8 @@
 set -e
 
 # Configuration
-INSTALL_URL="https://aikido-endpoint-binaries.s3.eu-west-1.amazonaws.com/v1.10.48/NoonSecurity.pkg"
-DOWNLOAD_SHA256="9d95829e41e585062b3b2b6660e56857b4e67da2234f7a211c2713c635597057"
+INSTALL_URL="https://aikido-endpoint-binaries.s3.eu-west-1.amazonaws.com/v1.10.49/NoonSecurity.pkg"
+DOWNLOAD_SHA256="99940ad289323d1ada56dccbb029ce57e49ebe66a4f8980785507a2cf7b85f27"
 TOKEN_FILE="/tmp/aikido_endpoint_token.txt"
 
 # Colors for output
