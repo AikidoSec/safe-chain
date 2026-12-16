@@ -1,5 +1,8 @@
-import { getMinimumPackageAgeExclusions, getEcoSystem } from "../../config/settings.js";
-import { getEquivalentPackageNames } from "../../scanning/packageNameVariants.js";
+import { getMinimumPackageAgeExclusions, getEcoSystem, ECOSYSTEM_PY } from "../../config/settings.js";
+import {
+  getEquivalentPackageNames,
+  normalizePipPackageName,
+} from "../../scanning/packageNameVariants.js";
 
 /**
  * Checks if a package name matches an exclusion pattern.
@@ -25,7 +28,18 @@ export function isExcludedFromMinimumPackageAge(packageName) {
   }
 
   const exclusions = getMinimumPackageAgeExclusions();
-  const candidateNames = getEquivalentPackageNames(packageName, getEcoSystem());
+  const ecosystem = getEcoSystem();
+
+  if (ecosystem === ECOSYSTEM_PY) {
+    // PyPI names are case-insensitive and treat runs of `-`, `_` and `.` as the same
+    // (PEP 503), so "PyYAML" in the exclusions has to match a request for "pyyaml".
+    const normalizedName = normalizePipPackageName(packageName);
+    return exclusions.some((pattern) =>
+      matchesExclusionPattern(normalizedName, normalizePipPackageName(pattern))
+    );
+  }
+
+  const candidateNames = getEquivalentPackageNames(packageName, ecosystem);
 
   return exclusions.some((pattern) =>
     candidateNames.some((name) => matchesExclusionPattern(name, pattern))
