@@ -27,7 +27,7 @@ const publicJsRegistries = new Set(knownJsRegistries);
 function isPublicJsRegistryUrl(url) {
   try {
     const hostname = new URL(url).hostname;
-    return [...publicJsRegistries].some((registry) =>
+    return publicJsRegistries.values().some((registry) =>
       areHostnamesEqual(hostname, registry)
     );
   } catch {
