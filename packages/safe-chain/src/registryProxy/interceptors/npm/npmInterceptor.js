@@ -18,8 +18,6 @@ const knownJsRegistries = [
   "registry.npmjs.com",
 ];
 
-const publicJsRegistries = new Set(knownJsRegistries);
-
 /**
  * @param {string} url
  * @returns {boolean}
@@ -27,7 +25,7 @@ const publicJsRegistries = new Set(knownJsRegistries);
 function isPublicJsRegistryUrl(url) {
   try {
     const hostname = new URL(url).hostname;
-    return publicJsRegistries.values().some((registry) =>
+    return knownJsRegistries.some((registry) =>
       areHostnamesEqual(hostname, registry)
     );
   } catch {
