@@ -1,13 +1,4 @@
-/**
- * Normalizes a bare host segment so equivalent hosts compare equal:
- * lowercases it and strips a single trailing dot (the DNS FQDN notation).
- * @param {string} host
- * @returns {string}
- */
-function normalizeHost(host) {
-  const lower = host.toLowerCase();
-  return lower.endsWith(".") ? lower.slice(0, -1) : lower;
-}
+import { normalizeHostname } from "../../hostUtils.js";
 
 /**
  * Normalizes only the host segment of a registry (before its first `/`, if
@@ -20,7 +11,7 @@ function normalizeRegistry(registry) {
   const slashIndex = registry.indexOf("/");
   const host = slashIndex === -1 ? registry : registry.substring(0, slashIndex);
   const rest = slashIndex === -1 ? "" : registry.substring(slashIndex);
-  return `${normalizeHost(host)}${rest}`;
+  return `${normalizeHostname(host)}${rest}`;
 }
 
 /**
@@ -45,7 +36,7 @@ export function parseNpmPackageUrl(url, registry) {
   }
 
   const registryPrefix = `${normalizeRegistry(registry)}/`;
-  const hostname = normalizeHost(parsedUrl.hostname);
+  const hostname = normalizeHostname(parsedUrl.hostname);
   const host = parsedUrl.port ? `${hostname}:${parsedUrl.port}` : hostname;
   const urlAfterProtocol = `${host}${pathname}`;
   if (!urlAfterProtocol.startsWith(registryPrefix)) {
