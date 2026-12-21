@@ -39,7 +39,7 @@ function Test-InstallDir {
     return @{ Ok = $true; Normalized = $normalized }
 }
 
-$ReleaseVersion = "1.5.31"
+$ReleaseVersion = "1.0.32"
 $SafeChainBase = if ($InstallDir) { $InstallDir } else { Join-Path $HOME ".safe-chain" }
 
 $installDirValidation = Test-InstallDir -Dir $SafeChainBase
@@ -56,14 +56,14 @@ $RepoUrl = "https://github.com/AikidoSec/safe-chain"
 # The release bump sets these; checksum verification is skipped when empty.
 # Non-Windows hashes are unused today (PS script is Windows-only) but baked in
 # for future cross-platform support.
-$SHA256_MACOS_X64 = "09f3d4ecd93d70f24a09b8742d810cc277d7a5477caf1d9ea1d173bc7d9a2a84"
-$SHA256_MACOS_ARM64 = "30619ff44cb321956891e4c4a4ad74dd1934a8dcae4d0941776bd59395dca556"
-$SHA256_LINUX_X64 = "1a60a70a03abe80853623a9ae0ae33ef03ec93fa05f021962109b1d3b14b95f8"
-$SHA256_LINUX_ARM64 = "626df9df531808ac65b0878f3b31df075178fa22a12a5891e433e590083a710b"
-$SHA256_LINUXSTATIC_X64 = "b0a48017ae7acbeb91bf4cdf0861bd0410808d9528fe5ebf15f3bf26d52fa4da"
-$SHA256_LINUXSTATIC_ARM64 = "b4e97b2bfa7b370b94a0d01b8dc63af4f2b3a34173f99e5db4f927d09a22745c"
-$SHA256_WIN_X64 = "f2fc308869a693960fc42902c633c5e366e4e65dcfb66c5effbb7bf3b6a389fa"
-$SHA256_WIN_ARM64 = "922569a6d5d06fd691fa06b3323924323d8e65bcfa82e050f0a4a69152f9012c"
+$SHA256_MACOS_X64 = "b0b49f65fba6111c994a6cb8a2d463cce0be47d61c0e16a2f64bb7497a597122"
+$SHA256_MACOS_ARM64 = "d78f0d7a78c43891979d3319eb73f15b4b7fca36c8b66c39109295c88f28d5be"
+$SHA256_LINUX_X64 = "d40535dcfe93ab01647066b99460001c9ea97b2b3e719e4da108ec3eaf33d81a"
+$SHA256_LINUX_ARM64 = "3ed42324460750349f081b7fc837694a2d7a031e0f01f13fb5a2b8105f8c613d"
+$SHA256_LINUXSTATIC_X64 = "d504d012e0abadfbfa87782d6fd88794c550e53f7151fefd26d8ee462415df41"
+$SHA256_LINUXSTATIC_ARM64 = "aab6c059a373b726d7db915869ad7ca7ccd49467f9abdf7fe66644a31fed438c"
+$SHA256_WIN_X64 = "fd077836bdf22b10f9b46ae0ea7edfd0bfe7324d9b990460870bb054be18a84f"
+$SHA256_WIN_ARM64 = "28e268c12cbb2d0794111c6c9f992707aa295a355816ff9e678d9577cf76b79e"
 
 # Ensure TLS 1.2 is enabled for downloads
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
