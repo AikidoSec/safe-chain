@@ -413,10 +413,20 @@ write_ci_env() {
     dropin="/etc/systemd/system/aikido-endpoint-protection.service.d/ci-env.conf"
     content="[Service]"
     passed=""
+    newline='
+'
+    cr=$(printf '\r')
 
     for name in $AIKIDO_CI_VARS; do
         eval "[ -n \"\${$name+set}\" ]" || continue
         eval "value=\$$name"
+        # A line break would end the Environment= line and start a new directive
+        case "$value" in
+            *"$newline"* | *"$cr"*)
+                info "Not passing $name to the agent service: its value contains a line break."
+                continue
+                ;;
+        esac
         value=$(printf '%s' "$value" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g')
         content="$content
 Environment=\"$name=$value\""
