@@ -1,12 +1,22 @@
-import { describe, it, mock } from "node:test";
+import { beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert";
 
 describe("npmInterceptor minimum package age", async () => {
   let minimumPackageAgeSettings = 48;
   let skipMinimumPackageAgeSetting = false;
   let minimumPackageAgeExclusionsSetting = [];
+  let customRegistries = [];
   let newlyReleasedPackages = new Set();
   let safePatchedPackages = new Set();
+
+  beforeEach(() => {
+    minimumPackageAgeSettings = 48;
+    skipMinimumPackageAgeSetting = false;
+    minimumPackageAgeExclusionsSetting = [];
+    customRegistries = [];
+    newlyReleasedPackages = new Set();
+    safePatchedPackages = new Set();
+  });
 
   mock.module("../../../config/settings.js", {
     namedExports: {
@@ -14,7 +24,7 @@ describe("npmInterceptor minimum package age", async () => {
       ECOSYSTEM_PY: "py",
       getMinimumPackageAgeHours: () => minimumPackageAgeSettings,
       skipMinimumPackageAge: () => skipMinimumPackageAgeSetting,
-      getNpmCustomRegistries: () => [],
+      getNpmCustomRegistries: () => customRegistries,
       getMinimumPackageAgeExclusions: () => minimumPackageAgeExclusionsSetting,
       getEcoSystem: () => "js",
     },
@@ -453,6 +463,16 @@ describe("npmInterceptor minimum package age", async () => {
     assert.equal(requestHandler.modifiesResponse(), true);
   });
 
+  it("Should not apply the Last-Modified fallback to package metadata requests", async () => {
+    minimumPackageAgeSettings = 5;
+    const packageUrl = "https://registry.npmjs.org/lodash";
+    const requestHandler = await npmInterceptorForUrl(packageUrl).handleRequest(packageUrl);
+
+    assert.equal(requestHandler.checkResponseHeaders(200, {
+      "last-modified": new Date().toUTCString(),
+    }), undefined);
+  });
+
   it("Should directly block tarball requests when the new packages list marks them as too young", async () => {
     minimumPackageAgeSettings = 5;
     skipMinimumPackageAgeSetting = false;
@@ -470,6 +490,138 @@ describe("npmInterceptor minimum package age", async () => {
       requestHandler.blockResponse.message,
       "Forbidden - blocked by safe-chain direct download minimum package age (lodash@4.17.21)"
     );
+  });
+
+  for (const statusCode of [200, 206]) {
+    it(`Should block public npm tarballs with fresh Last-Modified on status ${statusCode} when the feed misses`, async () => {
+      minimumPackageAgeSettings = 5;
+      skipMinimumPackageAgeSetting = false;
+      newlyReleasedPackages = new Set();
+      const packageUrl =
+        "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz";
+      const interceptor = npmInterceptorForUrl(packageUrl);
+      const requestHandler = await interceptor.handleRequest(packageUrl);
+
+      assert.equal(requestHandler.blockResponse, undefined);
+      assert.deepEqual(requestHandler.checkResponseHeaders(statusCode, {
+        "last-modified": new Date().toUTCString(),
+      }), {
+        statusCode: 403,
+        message: "Forbidden - blocked by safe-chain direct download minimum package age (lodash@4.17.21)",
+      });
+    });
+  }
+
+  it("Should apply the Last-Modified fallback to a trailing-dot public registry host", async () => {
+    minimumPackageAgeSettings = 5;
+    newlyReleasedPackages = new Set();
+    const packageUrl =
+      "https://registry.npmjs.org./lodash/-/lodash-4.17.21.tgz";
+    const requestHandler = await npmInterceptorForUrl(packageUrl).handleRequest(packageUrl);
+
+    assert.deepEqual(requestHandler.checkResponseHeaders(200, {
+      "last-modified": new Date().toUTCString(),
+    }), {
+      statusCode: 403,
+      message: "Forbidden - blocked by safe-chain direct download minimum package age (lodash@4.17.21)",
+    });
+  });
+
+  it("Should allow public npm tarballs with old Last-Modified when the feed misses", async () => {
+    minimumPackageAgeSettings = 5;
+    skipMinimumPackageAgeSetting = false;
+    newlyReleasedPackages = new Set();
+    const packageUrl =
+      "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz";
+    const requestHandler = await npmInterceptorForUrl(packageUrl).handleRequest(packageUrl);
+
+    assert.equal(requestHandler.checkResponseHeaders(200, {
+      "last-modified": new Date(Date.now() - 72 * 60 * 60 * 1000).toUTCString(),
+    }), undefined);
+  });
+
+  for (const lastModified of [undefined, "not a date"]) {
+    it(`Should allow public npm tarballs when Last-Modified is ${lastModified === undefined ? "missing" : "invalid"}`, async () => {
+      minimumPackageAgeSettings = 5;
+      skipMinimumPackageAgeSetting = false;
+      newlyReleasedPackages = new Set();
+      const packageUrl =
+        "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz";
+      const requestHandler = await npmInterceptorForUrl(packageUrl).handleRequest(packageUrl);
+
+      assert.equal(requestHandler.checkResponseHeaders(200, {
+        "last-modified": lastModified,
+      }), undefined);
+    });
+  }
+
+  it("Should not check Last-Modified for non-successful public npm responses", async () => {
+    minimumPackageAgeSettings = 5;
+    skipMinimumPackageAgeSetting = false;
+    newlyReleasedPackages = new Set();
+    const packageUrl =
+      "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz";
+    const requestHandler = await npmInterceptorForUrl(packageUrl).handleRequest(packageUrl);
+
+    assert.equal(requestHandler.checkResponseHeaders(302, {
+      "last-modified": new Date().toUTCString(),
+    }), undefined);
+  });
+
+  for (const registry of ["registry.npmjs.com", "registry.yarnpkg.com"]) {
+    it(`Should block ${registry} tarballs with fresh Last-Modified when the feed misses`, async () => {
+      minimumPackageAgeSettings = 5;
+      newlyReleasedPackages = new Set();
+      const packageUrl = `https://${registry}/lodash/-/lodash-4.17.21.tgz`;
+      const requestHandler = await npmInterceptorForUrl(packageUrl).handleRequest(packageUrl);
+
+      assert.deepEqual(requestHandler.checkResponseHeaders(200, {
+        "last-modified": new Date().toUTCString(),
+      }), {
+        statusCode: 403,
+        message: "Forbidden - blocked by safe-chain direct download minimum package age (lodash@4.17.21)",
+      });
+    });
+  }
+
+  it("Should not check Last-Modified for exempt packages", async () => {
+    minimumPackageAgeSettings = 5;
+    skipMinimumPackageAgeSetting = false;
+    minimumPackageAgeExclusionsSetting = ["lodash"];
+    newlyReleasedPackages = new Set();
+    const packageUrl =
+      "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz";
+    const requestHandler = await npmInterceptorForUrl(packageUrl).handleRequest(packageUrl);
+
+    assert.equal(requestHandler.checkResponseHeaders(200, {
+      "last-modified": new Date().toUTCString(),
+    }), undefined);
+  });
+
+  it("Should not check Last-Modified for custom registry tarballs", async () => {
+    minimumPackageAgeSettings = 5;
+    skipMinimumPackageAgeSetting = false;
+    customRegistries = ["npm.company.com"];
+    newlyReleasedPackages = new Set();
+    const packageUrl =
+      "https://npm.company.com/lodash/-/lodash-4.17.21.tgz";
+    const requestHandler = await npmInterceptorForUrl(packageUrl).handleRequest(packageUrl);
+
+    assert.equal(requestHandler.checkResponseHeaders(200, {
+      "last-modified": new Date().toUTCString(),
+    }), undefined);
+  });
+
+  it("Should not apply the Last-Modified fallback to custom hosts containing a public registry name", async () => {
+    minimumPackageAgeSettings = 5;
+    customRegistries = ["registry.npmjs.org.attacker.example"];
+    const packageUrl =
+      "https://registry.npmjs.org.attacker.example/lodash/-/lodash-4.17.21.tgz";
+    const requestHandler = await npmInterceptorForUrl(packageUrl).handleRequest(packageUrl);
+
+    assert.equal(requestHandler.checkResponseHeaders(200, {
+      "last-modified": new Date().toUTCString(),
+    }), undefined);
   });
 
   it("Should not block tarball requests when skipMinimumPackageAge is enabled", async () => {
@@ -751,6 +903,9 @@ describe("npmInterceptor minimum package age", async () => {
 
     assert.equal(requestHandler.blockResponse, undefined);
     assert.equal(requestHandler.modifiesResponse(), false);
+    assert.equal(requestHandler.checkResponseHeaders(200, {
+      "last-modified": new Date().toUTCString(),
+    }), undefined);
   });
 
   it("Should reset exclusions between tests", async () => {
