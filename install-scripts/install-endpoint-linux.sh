@@ -12,17 +12,42 @@
 #                not for Docker/Jenkins hosts; those use --headless
 #   --ci-cd      deprecated alias for --container
 
+# Environment the agent detects CI from
+AIKIDO_CI_VARS="GITHUB_ACTIONS GITHUB_REPOSITORY GITHUB_REF_NAME GITHUB_SERVER_URL GITHUB_RUN_ID
+CIRCLECI CIRCLE_BUILD_URL CIRCLE_BRANCH CIRCLE_PROJECT_USERNAME CIRCLE_PROJECT_REPONAME
+GITLAB_CI CI_JOB_URL CI_PROJECT_PATH CI_COMMIT_REF_NAME
+JENKINS_URL BUILD_URL GIT_BRANCH
+TRAVIS TRAVIS_BUILD_WEB_URL TRAVIS_REPO_SLUG TRAVIS_BRANCH
+BUILDKITE BUILDKITE_BUILD_URL BUILDKITE_REPO BUILDKITE_BRANCH
+TF_BUILD BUILD_SOURCEBRANCHNAME SYSTEM_TEAMFOUNDATIONCOLLECTIONURI SYSTEM_TEAMPROJECT BUILD_BUILDID
+TEAMCITY_VERSION
+BITBUCKET_BUILD_NUMBER BITBUCKET_REPO_FULL_NAME BITBUCKET_BRANCH
+CI"
+
 # The body below is fed to this on stdin, so a `curl | sh` run can re-run it as root
 run_as_root() {
     if [ "$(id -u)" -eq 0 ]; then
-        sh -s -- "$@"
+        AIKIDO_CI_VARS="$AIKIDO_CI_VARS" sh -s -- "$@"
         return
     fi
 
     # sudo/doas reset the environment, so the inputs read from it are passed through
     for escalate in sudo doas; do
         if command -v "$escalate" >/dev/null 2>&1; then
-            "$escalate" env AIKIDO_TOKEN="${AIKIDO_TOKEN:-}" AIKIDO_PACKAGE_FILE="${AIKIDO_PACKAGE_FILE:-}" sh -s -- "$@"
+            # Reorder the arguments to: set CI variables, sh -s --, script arguments
+            args=$#
+            for name in $AIKIDO_CI_VARS; do
+                if eval "[ -n \"\${$name+set}\" ]"; then
+                    eval "set -- \"\$@\" \"$name=\$$name\""
+                fi
+            done
+            set -- "$@" sh -s --
+            while [ "$args" -gt 0 ]; do
+                set -- "$@" "$1"
+                shift
+                args=$((args - 1))
+            done
+            "$escalate" env AIKIDO_TOKEN="${AIKIDO_TOKEN:-}" AIKIDO_PACKAGE_FILE="${AIKIDO_PACKAGE_FILE:-}" AIKIDO_CI_VARS="$AIKIDO_CI_VARS" "$@"
             return
         fi
     done
@@ -382,6 +407,39 @@ install_pacman() {
     run_installer pacman -U --noconfirm "$PKG_FILE"
 }
 
+# A service does not inherit the job's environment, so pass it the CI variables
+# that are set before the package starts it
+write_ci_env() {
+    dropin="/etc/systemd/system/aikido-endpoint-protection.service.d/ci-env.conf"
+    content="[Service]"
+    passed=""
+    newline='
+'
+    cr=$(printf '\r')
+
+    for name in $AIKIDO_CI_VARS; do
+        eval "[ -n \"\${$name+set}\" ]" || continue
+        eval "value=\$$name"
+        # A line break would end the Environment= line and start a new directive
+        case "$value" in
+            *"$newline"* | *"$cr"*)
+                info "Not passing $name to the agent service: its value contains a line break."
+                continue
+                ;;
+        esac
+        value=$(printf '%s' "$value" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g')
+        content="$content
+Environment=\"$name=$value\""
+        passed="$passed $name"
+    done
+
+    [ -n "$passed" ] || return 0
+
+    { mkdir -p "${dropin%/*}" && printf '%s\n' "$content" > "$dropin" && systemctl daemon-reload; } ||
+        error "Could not pass the CI variables to the agent service in $dropin."
+    info "Passed$passed to the agent service in $dropin"
+}
+
 # Main installation
 main() {
     parse_arguments "$@"
@@ -457,6 +515,10 @@ main() {
     fi
 
     # 4. Install the package
+    if [ -n "$CONTAINER" ] && [ -d /run/systemd/system ]; then
+        write_ci_env
+    fi
+
     info "Installing Aikido Endpoint Protection..."
     if [ "$PKG_TYPE" = "deb" ]; then
         install_deb
