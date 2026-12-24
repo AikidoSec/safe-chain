@@ -69,7 +69,7 @@ jobs:
           persist-credentials: true
 
       - name: Download all binary artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v4.1.3
         with:
           path: binaries/
           pattern: safe-chain-*
