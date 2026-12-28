@@ -72,7 +72,9 @@ function buildNpmInterceptor(registry) {
       return;
     }
 
-    if (isPackageInfoUrl(reqContext.targetUrl)) {
+    // isPackageInfoUrl looks at the still encoded URL, so it takes a tarball URL
+    // with an encoded "/-/" and ".tgz" for metadata. The parsed name rules that out.
+    if (!packageName && isPackageInfoUrl(reqContext.targetUrl)) {
       const checker = await openMinimumPackageAgeChecker();
       reqContext.modifyRequestHeaders(modifyNpmInfoRequestHeaders);
       reqContext.modifyBody((body, headers) =>

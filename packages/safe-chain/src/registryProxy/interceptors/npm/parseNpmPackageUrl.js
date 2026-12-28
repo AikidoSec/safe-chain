@@ -1,17 +1,42 @@
 import { normalizeHostname } from "../../hostUtils.js";
 
 /**
- * Normalizes only the host segment of a registry (before its first `/`, if
- * any), leaving any path-prefix portion untouched since paths are
- * case-sensitive.
- * @param {string} registry
- * @returns {string}
+ * @param {string} path
+ * @returns {string[]} The non-empty segments of the path.
  */
-function normalizeRegistry(registry) {
-  const slashIndex = registry.indexOf("/");
-  const host = slashIndex === -1 ? registry : registry.substring(0, slashIndex);
-  const rest = slashIndex === -1 ? "" : registry.substring(slashIndex);
-  return `${normalizeHostname(host)}${rest}`;
+function splitPath(path) {
+  return path.split("/").filter(Boolean);
+}
+
+/**
+ * Tells whether a still encoded path is for a tarball. Escapes are decoded one
+ * by one so that this never throws: a malformed escape must fail tarball
+ * requests, but not other requests.
+ * @param {string} pathname
+ * @returns {boolean}
+ */
+function isTarballPath(pathname) {
+  const decoded = pathname.replace(/%([0-9a-f]{2})/gi, (_, hex) =>
+    String.fromCharCode(parseInt(hex, 16))
+  );
+  return splitPath(decoded).at(-1)?.endsWith(".tgz") ?? false;
+}
+
+/**
+ * Splits a configured registry (`host[:port][/path/prefix]`). Only the host is
+ * normalized for case, since paths are case-sensitive.
+ * @param {string} registry
+ * @returns {{host: string, pathSegments: string[]}}
+ */
+function parseRegistry(registry) {
+  const [host, ...rest] = registry.split("/");
+  let path = rest.join("/");
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // A prefix with a malformed escape is compared as configured.
+  }
+  return { host: normalizeHostname(host), pathSegments: splitPath(path) };
 }
 
 /**
@@ -29,37 +54,39 @@ export function parseNpmPackageUrl(url, registry) {
     return { packageName, version };
   }
 
-  const pathname = parsedUrl.pathname;
-
-  if (!registry || !pathname.endsWith(".tgz")) {
+  if (!registry || !isTarballPath(parsedUrl.pathname)) {
     return { packageName, version };
   }
 
-  const registryPrefix = `${normalizeRegistry(registry)}/`;
+  const { host: registryHost, pathSegments: prefix } = parseRegistry(registry);
   const hostname = normalizeHostname(parsedUrl.hostname);
   const host = parsedUrl.port ? `${hostname}:${parsedUrl.port}` : hostname;
-  const urlAfterProtocol = `${host}${pathname}`;
-  if (!urlAfterProtocol.startsWith(registryPrefix)) {
+  if (host !== registryHost) {
     return { packageName, version };
   }
 
-  let afterRegistry = decodeURIComponent(
-    urlAfterProtocol.substring(registryPrefix.length)
-  );
-  while (afterRegistry.startsWith("/")) {
-    afterRegistry = afterRegistry.substring(1);
+  // Registries decode the path before interpreting it, so all checks must too.
+  // This throws on a malformed escape, so that the tarball is not served.
+  const pathSegments = splitPath(decodeURIComponent(parsedUrl.pathname));
+  if (!prefix.every((segment, index) => segment === pathSegments[index])) {
+    return { packageName, version };
   }
 
-  const separatorIndex = afterRegistry.indexOf("/-/");
+  const segments = pathSegments.slice(prefix.length);
+
+  // A package can itself be named "-", so only look for the "-" separator after
+  // the name, which takes two segments when scoped and one otherwise.
+  const nameLength = segments[0]?.startsWith("@") ? 2 : 1;
+  const separatorIndex = segments.indexOf("-", nameLength);
   if (separatorIndex === -1) {
     return { packageName, version };
   }
 
-  packageName = afterRegistry.substring(0, separatorIndex);
-  const filename = afterRegistry.substring(
-    separatorIndex + 3,
-    afterRegistry.length - 4
-  ); // Remove /-/ and .tgz
+  packageName = segments.slice(0, separatorIndex).join("/");
+  const filename = segments
+    .slice(separatorIndex + 1)
+    .join("/")
+    .slice(0, -4); // Remove .tgz
 
   // Extract version from filename
   // For scoped packages like @babel/core, the filename is core-7.21.4.tgz
