@@ -6,7 +6,7 @@ import {
   modifyNpmInfoRequestHeaders,
   modifyNpmInfoResponse,
 } from "./modifyNpmInfo.js";
-import { parseNpmPackageUrl } from "./parseNpmPackageUrl.js";
+import { parseNpmPackageUrl as parseNpmTarballUrl } from "./parseNpmPackageUrl.js";
 import { openMinimumPackageAgeChecker } from "../minimumPackageAgeChecker.js";
 import { getHeaderValueAsString } from "../../http-utils.js";
 import { ui } from "../../../environment/userInteraction.js";
@@ -56,10 +56,10 @@ export function npmInterceptorForUrl(url) {
 function buildNpmInterceptor(registry) {
 
   return interceptRequests(async (reqContext) => {
-    const { packageName, version } = parseNpmPackageUrl(
+    const { packageName, version } = parseNpmTarballUrl(
       reqContext.targetUrl,
       registry
-    );
+    );   
 
     if (await isMalwarePackage(packageName, version)) {
       reqContext.blockMalware(packageName, version);
@@ -72,9 +72,12 @@ function buildNpmInterceptor(registry) {
       return;
     }
 
-    // isPackageInfoUrl looks at the still encoded URL, so it takes a tarball URL
-    // with an encoded "/-/" and ".tgz" for metadata. The parsed name rules that out.
-    if (!packageName && isPackageInfoUrl(reqContext.targetUrl)) {
+    const isTarballRequest = packageName !== undefined;
+    const isPackageInfoRequest = !isTarballRequest && isPackageInfoUrl(reqContext.targetUrl);
+
+    // Check isTarballRequest first: isPackageInfoUrl doesn't decode the URL, so it
+    // mistakes tarball URLs with an encoded "/-/" and ".tgz" for metadata.
+    if (isPackageInfoRequest) {
       const checker = await openMinimumPackageAgeChecker();
       reqContext.modifyRequestHeaders(modifyNpmInfoRequestHeaders);
       reqContext.modifyBody((body, headers) =>
