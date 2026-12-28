@@ -255,6 +255,75 @@ describe("npmInterceptor", async () => {
     );
   });
 
+  // Non-canonical URLs that the public registries serve as the same tarball
+  const nonCanonicalCases = [
+    ["/lodash//-/lodash-4.17.21.tgz", "lodash", "4.17.21"],
+    ["/lodash/-//lodash-4.17.21.tgz", "lodash", "4.17.21"],
+    ["/lodash/-/lodash-4.17.21.tg%7a", "lodash", "4.17.21"],
+    ["/lodash/-/lodash-4.17.21%2etgz", "lodash", "4.17.21"],
+    ["/lodash%2f-%2flodash-4.17.21.tgz", "lodash", "4.17.21"],
+    ["/lodash/%2d/lodash-4.17.21.tgz", "lodash", "4.17.21"],
+    ["/@types//ms/-/ms-2.1.0.tgz", "@types/ms", "2.1.0"],
+    ["/@types%2fms/-/ms-2.1.0.tgz", "@types/ms", "2.1.0"],
+    ["/lodash%2f-%2flodash-4.17.21.tg%7a", "lodash", "4.17.21"],
+    ["/lodash/%2d/lodash-4.17.21%2etgz", "lodash", "4.17.21"],
+    ["/lodash/-%2flodash-4.17.21%2etgz", "lodash", "4.17.21"],
+  ];
+
+  ["registry.npmjs.org", "registry.yarnpkg.com"].forEach((registry) => {
+    nonCanonicalCases.forEach(([path, packageName, version]) => {
+      const url = `https://${registry}${path}`;
+
+      it(`should block malware requested as ${url}`, async () => {
+        malwareResponse = true;
+
+        const interceptor = npmInterceptorForUrl(url);
+        const result = await interceptor.handleRequest(url);
+
+        assert.deepEqual(lastPackage, { packageName, version });
+        assert.equal(result.blockResponse?.statusCode, 403);
+        assert.equal(
+          result.blockResponse.message,
+          "Forbidden - blocked by safe-chain"
+        );
+      });
+
+      it(`should block a newly released package requested as ${url}`, async () => {
+        newlyReleasedPackages = new Set([`${packageName}@${version}`]);
+
+        const interceptor = npmInterceptorForUrl(url);
+        const result = await interceptor.handleRequest(url);
+
+        assert.deepEqual(lastPackage, { packageName, version });
+        assert.equal(result.blockResponse?.statusCode, 403);
+        assert.equal(
+          result.blockResponse.message,
+          `Forbidden - blocked by safe-chain direct download minimum package age (${packageName}@${version})`
+        );
+      });
+    });
+  });
+
+  it("should block a fully encoded tarball URL based on a recent Last-Modified header", async () => {
+    const url =
+      "https://registry.npmjs.org/lodash%2f-%2flodash-4.17.21.tg%7a";
+
+    const interceptor = npmInterceptorForUrl(url);
+    const result = await interceptor.handleRequest(url);
+
+    assert.equal(result.blockResponse, undefined);
+    assert.deepEqual(
+      result.checkResponseHeaders(200, {
+        "last-modified": new Date().toUTCString(),
+      }),
+      {
+        statusCode: 403,
+        message:
+          "Forbidden - blocked by safe-chain direct download minimum package age (lodash@4.17.21)",
+      }
+    );
+  });
+
   it("should not block direct tarball downloads when minimum age checks are skipped", async () => {
     const url = "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz";
     malwareResponse = false;
