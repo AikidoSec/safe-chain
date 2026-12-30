@@ -3,6 +3,7 @@
 # Uninstalls Aikido Endpoint Protection on macOS
 #
 # Usage: curl -fsSL <url> | sudo sh
+# With tamper protection on: curl -fsSL <url> | sudo sh -s -- --maintenance-token
 
 set -e  # Exit on error
 
@@ -42,7 +43,7 @@ main() {
     fi
 
     info "Uninstalling Aikido Endpoint Protection..."
-    "$UNINSTALL_SCRIPT"
+    "$UNINSTALL_SCRIPT" "$@"
 
     info "Aikido Endpoint Protection uninstalled successfully!"
 }
