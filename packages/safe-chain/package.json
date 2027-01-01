@@ -43,12 +43,12 @@
   "description": "The Aikido Safe Chain wraps around the [npm cli](https://github.com/npm/cli), [npx](https://github.com/npm/cli/blob/latest/docs/content/commands/npx.md), [yarn](https://yarnpkg.com/), [pnpm](https://pnpm.io/), [pnpx](https://pnpm.io/cli/dlx), [rush](https://rushjs.io/), [rushx](https://rushjs.io/pages/commands/rushx/), [bun](https://bun.sh/), [bunx](https://bun.sh/docs/cli/bunx), [uv](https://docs.astral.sh/uv/) (Python), [pip](https://pip.pypa.io/), and [pdm](https://pdm-project.org/) to provide extra checks before installing new packages. This tool will detect when a package contains malware and prompt you to exit, preventing npm, npx, yarn, pnpm, pnpx, rush, rushx, bun, bunx, uv, uvx, pip/pip3, or pdm from downloading or running the malware.",
   "dependencies": {
     "chalk": "5.4.1",
-    "https-proxy-agent": "7.0.6",
+    "https-proxy-agent": "7.0.7",
     "ini": "6.0.0",
     "make-fetch-happen": "15.0.3",
-    "node-forge": "1.4.0",
+    "node-forge": "1.6.0",
     "npm-registry-fetch": "19.1.1",
-    "semver": "7.7.2",
+    "semver": "7.8.6",
     "yaml": "2.9.1"
   },
   "devDependencies": {
